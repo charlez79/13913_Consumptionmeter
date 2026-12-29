@@ -1,0 +1,58 @@
+"""Charlez 13913. All internal energy values are in Wh."""
+import datetime
+import time
+
+
+def periods(timestamp):
+    local = time.localtime(timestamp)
+    day = datetime.date(*local[:3])
+    # Distinguish the two occurrences of the same hour in autumn.
+    hour = int(timestamp) - local.tm_min * 60 - local.tm_sec
+    return (hour, day.toordinal(), day.toordinal() - day.weekday(),
+            day.year * 12 + day.month, day.year)
+
+
+class LogicModule:
+    def __init__(self, hsl3):
+        self.fw = hsl3
+
+    def on_init(self, inputs, store):
+        # 1 baseline, 2..6 accumulated Wh, 7..11 period identifiers
+        self.state = [store[i].value for i in range(1, 12)]
+        self.sent = [None] * 5
+        initial = inputs[1].value
+        # Ignore startup placeholders when restoring a saved baseline.
+        self.update(initial if self.state[0] < 0 and initial != 0 else None)
+        self.schedule()
+
+    def schedule(self):
+        self.fw.set_timer(1, max(1, 60 - time.localtime().tm_sec))
+
+    def on_timer(self, timer):
+        self.update(None)
+        self.schedule()
+
+    def on_calc(self, inputs):
+        self.update(inputs[1].value)
+
+    def update(self, reading):
+        state = self.state[:]
+        increment = 0
+        if isinstance(reading, (int, float)) and 0 <= reading < float('inf'):
+            if state[0] >= 0:
+                increment = max(0, reading - state[0])
+            state[0] = reading
+        for i, key in enumerate(periods(time.time())):
+            if key != state[6+i]:
+                state[6+i] = key
+                state[1+i] = 0
+            state[1+i] += increment
+        for i, value in enumerate(state):
+            if value != self.state[i]:
+                self.fw.set_store(i+1, value)
+        self.state = state
+        for i, wh in enumerate(state[1:6]):
+            kwh = round(wh / 1000.0, 6)
+            if kwh != self.sent[i]:
+                self.fw.set_output(i+1, kwh)
+                self.sent[i] = kwh
