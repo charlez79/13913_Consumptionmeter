@@ -17,9 +17,9 @@ class LogicModule:
         self.fw = hsl3
 
     def on_init(self, inputs, store):
-        # 1 baseline, 2..6 accumulated Wh, 7..11 period identifiers
-        self.state = [store[i].value for i in range(1, 12)]
-        self.sent = [None] * 5
+        # 1 baseline, 2..6 accumulated Wh, 7..11 period identifiers, 12..16 previous Wh
+        self.state = [store[i].value for i in range(1, 17)]
+        self.sent = [None] * 10
         initial = inputs[1].value
         # Ignore startup placeholders when restoring a saved baseline.
         self.update(initial if self.state[0] < 0 and initial != 0 else None)
@@ -44,6 +44,10 @@ class LogicModule:
             state[0] = reading
         for i, key in enumerate(periods(time.time())):
             if key != state[6+i]:
+                # Do not present an older period as the immediately preceding one.
+                step = (3600, 1, 7, 1, 1)[i]
+                adjacent = state[6+i] > 0 and key - state[6+i] == step
+                state[11+i] = state[1+i] if adjacent else 0
                 state[6+i] = key
                 state[1+i] = 0
             state[1+i] += increment
@@ -51,7 +55,7 @@ class LogicModule:
             if value != self.state[i]:
                 self.fw.set_store(i+1, value)
         self.state = state
-        for i, wh in enumerate(state[1:6]):
+        for i, wh in enumerate(state[1:6] + state[11:16]):
             kwh = round(wh / 1000.0, 6)
             if kwh != self.sent[i]:
                 self.fw.set_output(i+1, kwh)
