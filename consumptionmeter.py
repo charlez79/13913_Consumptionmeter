@@ -25,15 +25,33 @@ class LogicModule:
         self.update(initial if self.state[0] < 0 and initial != 0 else None)
         self.schedule()
 
+        self.interval = 0
+        self.configure(inputs[2].value)
+
+    def configure(self, value):
+        seconds = 0
+        if isinstance(value, (int, float)) and 1 <= value <= 86400 and int(value) == value:
+            seconds = int(value)
+        if seconds != self.interval:
+            self.interval = seconds
+            self.fw.set_timer(2, seconds)
+
     def schedule(self):
         self.fw.set_timer(1, max(1, 60 - time.localtime().tm_sec))
 
     def on_timer(self, timer):
         self.update(None)
-        self.schedule()
+        if timer[1].changed:
+            self.schedule()
+        if timer[2].changed and self.interval:
+            # Always-send output drives an Expert query command, never E1.
+            self.fw.set_timer(2, self.interval)
+            self.fw.set_output(11, 1)
 
     def on_calc(self, inputs):
-        self.update(inputs[1].value)
+        self.configure(inputs[2].value)
+        if inputs[1].changed:
+            self.update(inputs[1].value)
 
     def update(self, reading):
         state = self.state[:]
