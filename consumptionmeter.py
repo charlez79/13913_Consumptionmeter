@@ -19,6 +19,8 @@ class LogicModule:
     def on_init(self, inputs, store):
         # 1 baseline, 2..6 accumulated Wh, 7..11 period identifiers, 12..16 previous Wh
         self.state = [store[i].value for i in range(1, 17)]
+        self.pending = None
+        self.accepted_at = None
         self.sent = [None] * 10
         initial = inputs[1].value
         # Ignore startup placeholders when restoring a saved baseline.
@@ -53,14 +55,41 @@ class LogicModule:
         if inputs[1].changed:
             self.update(inputs[1].value)
 
+    @staticmethod
+    def limit(now, stamp):
+        elapsed = 600 if stamp is None else max(0, now - stamp)
+        return 100 + 10 * min(elapsed, 86400)
+
+    def advance(self, state, value, now):
+        if not isinstance(value, (int, float)) or not 0 < value < 1e15:
+            return 0
+        old = state[0]
+        delta = value - old
+        if not 0 < old < 1e15:
+            delta = 0
+        elif not 0 <= delta <= self.limit(now, self.accepted_at):
+            # A single suspect reading must never overwrite the saved baseline.
+            if self.pending is None:
+                self.pending = (value, now)
+                return 0
+            candidate, since = self.pending
+            if value == candidate:
+                return 0
+            if ((candidate < old) != (value < old) or
+                    not 0 < value - candidate <= self.limit(now, since)):
+                self.pending = (value, now)
+                return 0
+            delta = value - candidate
+        self.pending = None
+        self.accepted_at = now
+        state[0] = value
+        return delta
+
     def update(self, reading):
         state = self.state[:]
-        increment = 0
-        if isinstance(reading, (int, float)) and 0 <= reading < float('inf'):
-            if state[0] >= 0:
-                increment = max(0, reading - state[0])
-            state[0] = reading
-        for i, key in enumerate(periods(time.time())):
+        now = time.time()
+        increment = self.advance(state, reading, now)
+        for i, key in enumerate(periods(now)):
             if key != state[6+i]:
                 # Do not present an older period as the immediately preceding one.
                 step = (3600, 1, 7, 1, 1)[i]
